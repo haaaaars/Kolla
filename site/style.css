@@ -102,7 +102,7 @@ a { color: var(--accent); }
 }
 .poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .poster .noimg { position: absolute; inset: 0; display: grid; place-items: center; padding: 12px; text-align: center; color: var(--muted); font-size: .9rem; }
-.badges { position: absolute; left: 6px; bottom: 6px; display: flex; gap: 4px; }
+.poster .badges { position: absolute; left: 6px; bottom: 6px; display: flex; gap: 4px; }
 .badge { font-size: .7rem; font-weight: 700; padding: 2px 6px; border-radius: 4px; color: #fff; }
 .badge.netflix { background: #d81f26; }
 .badge.svt { background: #0a7a42; }
@@ -124,3 +124,22 @@ a { color: var(--accent); }
   .range { max-width: none; }
   .filters { position: static; }
 }
+
+/* ---- Kort: direktlänkar ---- */
+.card .info { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.card h2 a { color: inherit; text-decoration: none; }
+.card h2 a:hover { text-decoration: underline; }
+.score-badge, .play, .overview, .hero-kicker { display: none; }
+.card .badges { display: none; }
+.genre-line span + span::before { content: " · "; }
+.watch { display: flex; flex-wrap: wrap; gap: 6px; }
+.watch-btn {
+  font-size: .75rem; font-weight: 700; text-decoration: none;
+  padding: 3px 9px; border-radius: 999px; color: #fff;
+}
+.watch-btn::after { content: " ↗"; font-weight: 400; }
+.watch-btn.netflix { background: #d81f26; }
+.watch-btn.svt { background: #0a7a42; }
+.watch-btn:hover { filter: brightness(1.12); }
+.no-score { color: var(--muted); }
+.votes { color: var(--muted); }
