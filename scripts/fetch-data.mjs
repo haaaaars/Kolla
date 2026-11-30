@@ -92,42 +92,73 @@ query Titles($country: Country!, $language: Language!, $filter: TitleFilter, $af
   }
 }`;
 
+const COUNT_QUERY = `
+query Count($country: Country!, $filter: TitleFilter) {
+  popularTitles(country: $country, filter: $filter, first: 1) { totalCount }
+}`;
+// JustWatch slutar bläddra efter cirka 2 000 träffar per sökning.
+const PAGE_LIMIT = 1800;
+const FIRST_YEAR = 1900;
+const LAST_YEAR = new Date().getFullYear() + 1;
+
+const countTitles = async (filter) =>
+  (await justwatch(COUNT_QUERY, { country: REGION, filter })).popularTitles.totalCount;
+
+// Delar upp årsintervallet tills varje del har färre träffar än PAGE_LIMIT.
+async function yearSlices(baseFilter, min = FIRST_YEAR, max = LAST_YEAR) {
+  const total = await countTitles({ ...baseFilter, releaseYear: { min, max } });
+  if (total === 0) return [];
+  if (total <= PAGE_LIMIT || min === max) return [{ min, max, total }];
+  const mid = Math.floor((min + max) / 2);
+  return [...(await yearSlices(baseFilter, min, mid)), ...(await yearSlices(baseFilter, mid + 1, max))];
+}
+
+async function fetchTitles(filter, onNode) {
+  let after = null;
+  let count = 0;
+  do {
+    const data = await justwatch(TITLES_QUERY, { country: REGION, language: "sv", filter, after });
+    const page = data.popularTitles;
+    for (const { node } of page.edges) {
+      count++;
+      onNode(node);
+    }
+    after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
+  } while (after);
+  return count;
+}
+
 // Returnerar Map(tmdbId -> { services: Map(serviceId -> url), imdbId })
 async function loadAvailability() {
   const byTmdb = new Map();
-  let missingTmdb = 0;
+  const missingTmdb = new Set();
   for (const s of SERVICES) {
-    let after = null;
-    let count = 0;
-    let total = 0;
-    do {
-      const data = await justwatch(TITLES_QUERY, {
-        country: REGION,
-        language: "sv",
-        filter: { packages: s.packages, objectTypes: ["MOVIE"] },
-        after,
-      });
-      const page = data.popularTitles;
-      total = page.totalCount;
-      for (const { node } of page.edges) {
-        count++;
-        const tmdbId = Number(node.content?.externalIds?.tmdbId);
-        if (!tmdbId) {
-          missingTmdb++;
-          continue;
-        }
-        const offer = node.offers.find((o) => s.packages.includes(o.package?.shortName) && OFFER_TYPES.has(o.monetizationType));
-        if (!offer) continue;
-        if (!byTmdb.has(tmdbId)) byTmdb.set(tmdbId, { services: new Map(), imdbId: node.content.externalIds.imdbId });
-        byTmdb.get(tmdbId).services.set(s.id, offer.standardWebURL);
+    for (const pkg of s.packages) {
+      const base = { packages: [pkg], objectTypes: ["MOVIE"] };
+      const total = await countTitles(base);
+      const slices = await yearSlices(base);
+      let fetched = 0;
+      for (const slice of slices) {
+        fetched += await fetchTitles({ ...base, releaseYear: { min: slice.min, max: slice.max } }, (node) => {
+          const tmdbId = Number(node.content?.externalIds?.tmdbId);
+          if (!tmdbId) {
+            missingTmdb.add(node.content?.title);
+            return;
+          }
+          const offer = node.offers.find((o) => o.package?.shortName === pkg && OFFER_TYPES.has(o.monetizationType));
+          if (!offer) return;
+          if (!byTmdb.has(tmdbId)) byTmdb.set(tmdbId, { services: new Map(), imdbId: node.content.externalIds.imdbId });
+          const entry = byTmdb.get(tmdbId);
+          if (!entry.services.has(s.id)) entry.services.set(s.id, offer.standardWebURL);
+        });
       }
-      after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
-    } while (after);
+      console.log(`  ${pkg}: hämtade ${fetched} av ${total} titlar i ${slices.length} delar`);
+      if (fetched < total * 0.95) throw new Error(`${pkg}: fick bara ${fetched} av ${total} titlar från JustWatch`);
+    }
     const n = [...byTmdb.values()].filter((v) => v.services.has(s.id)).length;
-    console.log(`${s.name}: ${n} filmer i ${REGION} (JustWatch: ${count}/${total})`);
-    if (count < total * 0.9) throw new Error(`${s.name}: fick bara ${count} av ${total} titlar från JustWatch`);
+    console.log(`${s.name}: ${n} filmer i ${REGION}`);
   }
-  if (missingTmdb) console.log(`Hoppar över ${missingTmdb} titlar som saknar TMDB-id`);
+  if (missingTmdb.size) console.log(`Hoppar över ${missingTmdb.size} titlar som saknar TMDB-id`);
   return byTmdb;
 }
 
