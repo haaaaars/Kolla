@@ -1,5 +1,6 @@
 const VOTE_STEPS = [0, 100, 1000, 5000, 10000, 50000, 100000];
 const PAGE = 60;
+const DEFAULT_MIN_RATING = 5;
 const IMG = "https://image.tmdb.org/t/p/w342";
 
 const $ = (s) => document.querySelector(s);
@@ -13,7 +14,7 @@ const clearGenresBtn = $("#clearGenres");
 const state = {
   q: "",
   service: "all",
-  minRating: 0,
+  minRating: DEFAULT_MIN_RATING,
   minVotes: 0, // index i VOTE_STEPS
   sort: "rating",
   genres: new Set(),
@@ -31,7 +32,7 @@ function readUrl() {
   const p = new URLSearchParams(location.search);
   state.q = p.get("q") || "";
   state.service = p.get("tjanst") || "all";
-  state.minRating = clamp(Number(p.get("betyg")) || 0, 0, 9.5);
+  state.minRating = p.has("betyg") ? clamp(Number(p.get("betyg")) || 0, 0, 9.5) : DEFAULT_MIN_RATING;
   const votes = Number(p.get("roster")) || 0;
   state.minVotes = Math.max(0, VOTE_STEPS.findLastIndex((v) => v <= votes));
   state.sort = ["rating", "votes", "year", "title"].includes(p.get("sort")) ? p.get("sort") : "rating";
@@ -41,7 +42,7 @@ function writeUrl() {
   const p = new URLSearchParams();
   if (state.q) p.set("q", state.q);
   if (state.service !== "all") p.set("tjanst", state.service);
-  if (state.minRating > 0) p.set("betyg", state.minRating.toFixed(1));
+  if (state.minRating !== DEFAULT_MIN_RATING) p.set("betyg", state.minRating.toFixed(1));
   if (state.minVotes > 0) p.set("roster", VOTE_STEPS[state.minVotes]);
   if (state.sort !== "rating") p.set("sort", state.sort);
   if (state.genres.size) p.set("genre", [...state.genres].join(","));

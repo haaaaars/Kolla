@@ -13,7 +13,8 @@ import { createInterface } from "node:readline";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const REGION = process.env.REGION || "SE";
+// Alltid det svenska utbudet.
+const REGION = "SE";
 const LANGUAGE = process.env.LANGUAGE || "sv-SE";
 const OUT = join(dirname(fileURLToPath(import.meta.url)), "..", "site", "data", "movies.json");
 const CONCURRENCY = 8;
@@ -131,7 +132,7 @@ async function main() {
   let done = 0;
   const details = await mapLimit(ids, CONCURRENCY, async (id) => {
     try {
-      const m = await tmdb(`/movie/${id}`, { language: LANGUAGE });
+      const m = await tmdb(`/movie/${id}`, { language: LANGUAGE, append_to_response: "watch/providers" });
       if (++done % 250 === 0) console.log(`  ${done}/${ids.length}`);
       return m;
     } catch (e) {
@@ -139,6 +140,24 @@ async function main() {
       return null;
     }
   });
+
+  // Dubbelkolla per film att den verkligen finns på tjänsten i Sverige.
+  // Discover-sökningen kan ibland ge träffar med inaktuell data.
+  const OFFER_TYPES = ["flatrate", "free", "ads"];
+  for (const m of details) {
+    if (!m) continue;
+    const se = m["watch/providers"]?.results?.[REGION];
+    const ids = new Set(OFFER_TYPES.flatMap((t) => (se?.[t] || []).map((p) => p.provider_id)));
+    const verified = services.filter((s) => ids.has(s.providerId)).map((s) => s.id);
+    availability.set(m.id, new Set(verified));
+  }
+  for (let i = 0; i < details.length; i++) {
+    if (details[i] && availability.get(details[i].id).size === 0) details[i] = null;
+  }
+  for (const s of services) {
+    const n = details.filter((m) => m && availability.get(m.id).has(s.id)).length;
+    console.log(`${s.name} (verifierat i ${REGION}): ${n} filmer`);
+  }
 
   const wanted = new Set(details.filter((m) => m?.imdb_id).map((m) => m.imdb_id));
   const ratings = await loadImdbRatings(wanted);
