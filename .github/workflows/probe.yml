@@ -9,4 +9,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: node probe/jw.mjs
+      - run: node scripts/fetch-data.mjs
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+      - run: |
+          node -e '
+          const d=require("./site/data/movies.json");
+          const c=(f)=>d.movies.filter(f).length;
+          console.log("netflix",c(m=>m.services.includes("netflix")),"svt",c(m=>m.services.includes("svt")),"båda",c(m=>m.services.length>1));
+          console.log("med länk", c(m=>Object.keys(m.links).length===m.services.length), "backdrop", c(m=>m.backdrop));
+          for (const m of d.movies.filter(m=>m.votes>100000).slice(0,6)) console.log(m.title, m.rating, JSON.stringify(m.links));
+          console.log("storlek KB", Math.round(require("fs").statSync("site/data/movies.json").size/1024));'

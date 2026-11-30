@@ -1,7 +1,10 @@
 #!/usr/bin/env node
-// Hämtar filmer som finns att streama på Netflix och SVT Play i Sverige
-// (via TMDB:s watch providers, data från JustWatch) och berikar dem med
-// IMDb-betyg från IMDb:s officiella dataset (title.ratings.tsv.gz).
+// Hämtar filmer som finns att streama på Netflix och SVT Play i Sverige.
+//
+// - JustWatch avgör vilka filmer som finns på tjänsterna i Sverige och ger
+//   direktlänken till filmen hos respektive tjänst.
+// - TMDB står för genrer (på svenska), beskrivning, affisch och bakgrundsbild.
+// - IMDb:s officiella dataset (title.ratings.tsv.gz) står för betygen.
 //
 // Kräver miljövariabeln TMDB_API_KEY (v3-nyckel eller v4 "Read Access Token").
 // Skriver till site/data/movies.json.
@@ -15,15 +18,16 @@ import { fileURLToPath } from "node:url";
 
 // Alltid det svenska utbudet.
 const REGION = "SE";
-const LANGUAGE = process.env.LANGUAGE || "sv-SE";
+const LANGUAGE = "sv-SE";
 const OUT = join(dirname(fileURLToPath(import.meta.url)), "..", "site", "data", "movies.json");
 const CONCURRENCY = 8;
 
-// Tjänster vi letar efter. Matchas mot TMDB:s providernamn för regionen.
+// Tjänster och deras JustWatch-paket (shortName). Netflix Kids räknas som Netflix.
 const SERVICES = [
-  { id: "netflix", name: "Netflix", match: (n) => n === "netflix" },
-  { id: "svt", name: "SVT Play", match: (n) => n === "svt play" || n === "svtplay" },
+  { id: "netflix", name: "Netflix", packages: ["nfx", "nfk"] },
+  { id: "svt", name: "SVT Play", packages: ["svt"] },
 ];
+const OFFER_TYPES = new Set(["FLATRATE", "FREE", "ADS"]);
 
 const KEY = process.env.TMDB_API_KEY;
 if (!KEY) {
@@ -32,21 +36,99 @@ if (!KEY) {
 }
 const useBearer = KEY.startsWith("eyJ");
 
-async function tmdb(path, params = {}, attempt = 1) {
+async function withRetry(label, fn, attempt = 1) {
+  try {
+    return await fn();
+  } catch (e) {
+    if (attempt >= 5 || e.fatal) throw e;
+    await new Promise((r) => setTimeout(r, (e.retryAfter || attempt) * 1000));
+    return withRetry(label, fn, attempt + 1);
+  }
+}
+
+function httpError(label, res, body = "") {
+  const e = new Error(`${label}: HTTP ${res.status} ${body.slice(0, 200)}`);
+  e.fatal = res.status < 500 && res.status !== 429;
+  e.retryAfter = Number(res.headers.get("retry-after")) || 0;
+  return e;
+}
+
+async function tmdb(path, params = {}) {
   const url = new URL(`https://api.themoviedb.org/3${path}`);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
   if (!useBearer) url.searchParams.set("api_key", KEY);
-  const res = await fetch(url, {
-    headers: useBearer ? { Authorization: `Bearer ${KEY}`, accept: "application/json" } : { accept: "application/json" },
+  return withRetry(path, async () => {
+    const res = await fetch(url, {
+      headers: useBearer ? { Authorization: `Bearer ${KEY}`, accept: "application/json" } : { accept: "application/json" },
+    });
+    if (!res.ok) throw httpError(`TMDB ${path}`, res, await res.text());
+    return res.json();
   });
-  if (res.status === 429 || res.status >= 500) {
-    if (attempt > 5) throw new Error(`TMDB ${res.status} för ${path}`);
-    const wait = Number(res.headers.get("retry-after")) * 1000 || 1000 * attempt;
-    await new Promise((r) => setTimeout(r, wait));
-    return tmdb(path, params, attempt + 1);
+}
+
+async function justwatch(query, variables) {
+  return withRetry("JustWatch", async () => {
+    const res = await fetch("https://apis.justwatch.com/graphql", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ query, variables }),
+    });
+    if (!res.ok) throw httpError("JustWatch", res, await res.text());
+    const json = await res.json();
+    if (json.errors?.length) throw new Error(`JustWatch: ${JSON.stringify(json.errors).slice(0, 300)}`);
+    return json.data;
+  });
+}
+
+const TITLES_QUERY = `
+query Titles($country: Country!, $language: Language!, $filter: TitleFilter, $after: String) {
+  popularTitles(country: $country, filter: $filter, first: 100, after: $after, sortBy: POPULAR) {
+    totalCount
+    pageInfo { hasNextPage endCursor }
+    edges { node {
+      content(country: $country, language: $language) { title externalIds { tmdbId imdbId } }
+      offers(country: $country, platform: WEB) { monetizationType standardWebURL package { shortName } }
+    } }
   }
-  if (!res.ok) throw new Error(`TMDB ${res.status} för ${path}: ${await res.text()}`);
-  return res.json();
+}`;
+
+// Returnerar Map(tmdbId -> { services: Map(serviceId -> url), imdbId })
+async function loadAvailability() {
+  const byTmdb = new Map();
+  let missingTmdb = 0;
+  for (const s of SERVICES) {
+    let after = null;
+    let count = 0;
+    let total = 0;
+    do {
+      const data = await justwatch(TITLES_QUERY, {
+        country: REGION,
+        language: "sv",
+        filter: { packages: s.packages, objectTypes: ["MOVIE"] },
+        after,
+      });
+      const page = data.popularTitles;
+      total = page.totalCount;
+      for (const { node } of page.edges) {
+        count++;
+        const tmdbId = Number(node.content?.externalIds?.tmdbId);
+        if (!tmdbId) {
+          missingTmdb++;
+          continue;
+        }
+        const offer = node.offers.find((o) => s.packages.includes(o.package?.shortName) && OFFER_TYPES.has(o.monetizationType));
+        if (!offer) continue;
+        if (!byTmdb.has(tmdbId)) byTmdb.set(tmdbId, { services: new Map(), imdbId: node.content.externalIds.imdbId });
+        byTmdb.get(tmdbId).services.set(s.id, offer.standardWebURL);
+      }
+      after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
+    } while (after);
+    const n = [...byTmdb.values()].filter((v) => v.services.has(s.id)).length;
+    console.log(`${s.name}: ${n} filmer i ${REGION} (JustWatch: ${count}/${total})`);
+    if (count < total * 0.9) throw new Error(`${s.name}: fick bara ${count} av ${total} titlar från JustWatch`);
+  }
+  if (missingTmdb) console.log(`Hoppar över ${missingTmdb} titlar som saknar TMDB-id`);
+  return byTmdb;
 }
 
 async function mapLimit(items, limit, fn) {
@@ -61,36 +143,6 @@ async function mapLimit(items, limit, fn) {
     })
   );
   return out;
-}
-
-async function resolveProviders() {
-  const { results } = await tmdb("/watch/providers/movie", { watch_region: REGION, language: LANGUAGE });
-  return SERVICES.map((s) => {
-    const p = results.find((r) => s.match(r.provider_name.trim().toLowerCase()));
-    if (!p) console.warn(`⚠ Hittade ingen provider för ${s.name} i ${REGION}`);
-    else console.log(`${s.name}: provider_id ${p.provider_id}`);
-    return { ...s, providerId: p?.provider_id, logo: p?.logo_path };
-  }).filter((s) => s.providerId);
-}
-
-async function discoverAll(providerId) {
-  const ids = [];
-  let page = 1;
-  let totalPages = 1;
-  do {
-    const data = await tmdb("/discover/movie", {
-      watch_region: REGION,
-      with_watch_providers: providerId,
-      with_watch_monetization_types: "flatrate|free|ads",
-      include_adult: "false",
-      sort_by: "popularity.desc",
-      page,
-    });
-    totalPages = Math.min(data.total_pages, 500); // TMDB:s maxgräns
-    ids.push(...data.results.map((m) => m.id));
-    page++;
-  } while (page <= totalPages);
-  return ids;
 }
 
 async function loadImdbRatings(wanted) {
@@ -110,30 +162,18 @@ async function loadImdbRatings(wanted) {
 }
 
 async function main() {
-  const services = await resolveProviders();
-  if (!services.length) throw new Error("Inga tjänster hittades");
+  const availability = await loadAvailability();
 
   const { genres } = await tmdb("/genre/movie/list", { language: LANGUAGE });
   const genreName = new Map(genres.map((g) => [g.id, g.name]));
 
-  // tmdbId -> Set(serviceId)
-  const availability = new Map();
-  for (const s of services) {
-    const ids = await discoverAll(s.providerId);
-    console.log(`${s.name}: ${ids.length} filmer`);
-    for (const id of ids) {
-      if (!availability.has(id)) availability.set(id, new Set());
-      availability.get(id).add(s.id);
-    }
-  }
-
   const ids = [...availability.keys()];
-  console.log(`Hämtar detaljer för ${ids.length} filmer …`);
+  console.log(`Hämtar detaljer för ${ids.length} filmer från TMDB …`);
   let done = 0;
   const details = await mapLimit(ids, CONCURRENCY, async (id) => {
     try {
-      const m = await tmdb(`/movie/${id}`, { language: LANGUAGE, append_to_response: "watch/providers" });
-      if (++done % 250 === 0) console.log(`  ${done}/${ids.length}`);
+      const m = await tmdb(`/movie/${id}`, { language: LANGUAGE });
+      if (++done % 500 === 0) console.log(`  ${done}/${ids.length}`);
       return m;
     } catch (e) {
       console.warn(`  hoppar över ${id}: ${e.message}`);
@@ -141,44 +181,31 @@ async function main() {
     }
   });
 
-  // Dubbelkolla per film att den verkligen finns på tjänsten i Sverige.
-  // Discover-sökningen kan ibland ge träffar med inaktuell data.
-  const OFFER_TYPES = ["flatrate", "free", "ads"];
-  for (const m of details) {
-    if (!m) continue;
-    const se = m["watch/providers"]?.results?.[REGION];
-    const ids = new Set(OFFER_TYPES.flatMap((t) => (se?.[t] || []).map((p) => p.provider_id)));
-    const verified = services.filter((s) => ids.has(s.providerId)).map((s) => s.id);
-    availability.set(m.id, new Set(verified));
-  }
-  for (let i = 0; i < details.length; i++) {
-    if (details[i] && availability.get(details[i].id).size === 0) details[i] = null;
-  }
-  for (const s of services) {
-    const n = details.filter((m) => m && availability.get(m.id).has(s.id)).length;
-    console.log(`${s.name} (verifierat i ${REGION}): ${n} filmer`);
-  }
-
-  const wanted = new Set(details.filter((m) => m?.imdb_id).map((m) => m.imdb_id));
+  const imdbIdOf = (m) => m.imdb_id || availability.get(m.id).imdbId || null;
+  const wanted = new Set(details.filter(Boolean).map(imdbIdOf).filter(Boolean));
   const ratings = await loadImdbRatings(wanted);
 
   const movies = details
     .filter(Boolean)
     .map((m) => {
-      const r = m.imdb_id ? ratings.get(m.imdb_id) : undefined;
+      const imdbId = imdbIdOf(m);
+      const r = imdbId ? ratings.get(imdbId) : undefined;
+      const avail = availability.get(m.id).services;
       return {
         tmdbId: m.id,
-        imdbId: m.imdb_id || null,
+        imdbId,
         title: m.title,
         originalTitle: m.original_title !== m.title ? m.original_title : undefined,
         year: m.release_date ? Number(m.release_date.slice(0, 4)) : null,
         runtime: m.runtime || null,
         overview: m.overview || "",
         poster: m.poster_path || null,
+        backdrop: m.backdrop_path || null,
         genres: (m.genres || []).map((g) => genreName.get(g.id) || g.name),
         rating: r?.rating ?? null,
         votes: r?.votes ?? 0,
-        services: [...availability.get(m.id)],
+        services: [...avail.keys()],
+        links: Object.fromEntries(avail),
       };
     })
     .sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
@@ -186,7 +213,7 @@ async function main() {
   const payload = {
     generatedAt: new Date().toISOString(),
     region: REGION,
-    services: services.map(({ id, name, logo }) => ({ id, name, logo })),
+    services: SERVICES.map(({ id, name }) => ({ id, name })),
     movies,
   };
   await mkdir(dirname(OUT), { recursive: true });
