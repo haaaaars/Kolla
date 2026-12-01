@@ -28,6 +28,8 @@ jobs:
         run: node scripts/fetch-data.mjs
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          # Reserv om JustWatch spärrar: utbudet som just nu är publicerat.
+          PUBLISHED_DATA_URL: https://haaaaars.github.io/Kolla/data/movies.json
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
