@@ -142,8 +142,14 @@ function genreTags(m) {
 }
 function scoreHtml(m) {
   if (m.rating == null) return `<span class="no-score">Inget IMDb-betyg</span>`;
+  return `${scoreLink(m, "score")}<span class="votes">${fmtVotes(m.votes)}</span>`;
+}
+// IMDb-betyget som länk till filmens sida på IMDb (vanlig text om IMDb-id saknas).
+function scoreLink(m, cls) {
   const url = imdbUrl(m);
-  return `<a class="score" href="${esc(url)}" target="_blank" rel="noopener" title="${fmt.format(m.votes)} röster på IMDb">${m.rating.toFixed(1)}</a><span class="votes">${fmtVotes(m.votes)}</span>`;
+  const label = `${m.rating.toFixed(1)}`;
+  if (!url) return `<span class="${cls}">${label}</span>`;
+  return `<a class="${cls}" href="${esc(url)}" target="_blank" rel="noopener" title="IMDb-betyg ${label} (${fmt.format(m.votes)} röster). Öppna på IMDb">${label}</a>`;
 }
 
 function card(m) {
@@ -157,12 +163,14 @@ function card(m) {
     ? `<img src="${IMG}${esc(m.poster)}" alt="" loading="lazy" decoding="async">`
     : `<span class="noimg">${esc(m.title)}</span>`;
   li.innerHTML = `
-    <a class="poster" href="${esc(p.url)}" target="_blank" rel="noopener" aria-label="Se ${esc(m.title)} på ${esc(serviceNames[p.service] || p.service)}">
-      ${poster}
-      ${m.rating != null ? `<span class="score-badge">${m.rating.toFixed(1)}</span>` : ""}
-      <span class="badges">${m.services.map((s) => `<span class="badge ${esc(s)}">${esc(serviceNames[s] || s)}</span>`).join("")}</span>
-      <span class="play">▶ Se på ${esc(serviceNames[p.service] || p.service)}</span>
-    </a>
+    <div class="poster-wrap">
+      <a class="poster" href="${esc(p.url)}" target="_blank" rel="noopener" aria-label="Se ${esc(m.title)} på ${esc(serviceNames[p.service] || p.service)}">
+        ${poster}
+        <span class="badges">${m.services.map((s) => `<span class="badge ${esc(s)}">${esc(serviceNames[s] || s)}</span>`).join("")}</span>
+        <span class="play">▶ Se på ${esc(serviceNames[p.service] || p.service)}</span>
+      </a>
+      ${m.rating != null ? scoreLink(m, "score-badge") : ""}
+    </div>
     <div class="info">
       <h2><a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(m.title)}</a></h2>
       <div class="meta">
