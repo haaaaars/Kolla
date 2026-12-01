@@ -3,17 +3,27 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Kolla – filmer på SVT Play och Netflix</title>
-  <meta name="description" content="Se vilka filmer som finns på SVT Play och Netflix, filtrera på IMDb-betyg och genre.">
+  <title>Kolla – filmer på Netflix, SVT Play och Prime Video</title>
+  <meta name="description" content="Se vilka filmer som finns på Netflix, SVT Play och Prime Video i Sverige. Filtrera på IMDb-betyg och genre.">
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;600;700&display=swap">
   <link rel="stylesheet" href="style.css">
+  <script>
+    // Sätt temat innan sidan ritas, så att den inte blinkar. Ljust är standard.
+    try { if (localStorage.getItem("kolla-theme") === "dark") document.documentElement.dataset.theme = "dark"; } catch {}
+  </script>
 </head>
 <body>
   <header class="top">
-    <h1>Kolla</h1>
-    <p class="tagline">Filmer på SVT Play och Netflix, sorterade efter IMDb-betyg</p>
+    <div class="brand"><span class="logo">K</span><h1>Kolla</h1></div>
+    <p class="tagline">Bästa filmerna på Netflix, SVT Play och Prime Video just nu</p>
+    <button type="button" class="theme-toggle" id="themeToggle">
+      <span class="theme-icon" aria-hidden="true"></span><span class="theme-label">Mörkt läge</span>
+    </button>
   </header>
 
   <main>
+    <section class="hero" id="hero" hidden></section>
     <form class="filters" id="filters" autocomplete="off">
       <div class="row">
         <label class="search">

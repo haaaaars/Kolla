@@ -285,6 +285,25 @@ moreBtn.addEventListener("click", () => {
   render();
 });
 
+// ---- Ljust/mörkt läge (ljust är standard) ----
+const themeBtn = $("#themeToggle");
+function applyTheme(theme) {
+  const dark = theme === "dark";
+  if (dark) document.documentElement.dataset.theme = "dark";
+  else delete document.documentElement.dataset.theme;
+  if (themeBtn) {
+    themeBtn.querySelector(".theme-label").textContent = dark ? "Ljust läge" : "Mörkt läge";
+  }
+}
+applyTheme(document.documentElement.dataset.theme);
+themeBtn?.addEventListener("click", () => {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  applyTheme(next);
+  try {
+    localStorage.setItem("kolla-theme", next);
+  } catch {}
+});
+
 // ---- Start ----
 async function init() {
   try {

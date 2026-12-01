@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Hämtar filmer som finns att streama på Netflix och SVT Play i Sverige.
+// Hämtar filmer som finns att streama på Netflix, SVT Play och Prime Video i Sverige.
 //
 // - JustWatch avgör vilka filmer som finns på tjänsterna i Sverige och ger
 //   direktlänken till filmen hos respektive tjänst.
@@ -26,6 +26,9 @@ const CONCURRENCY = 8;
 const SERVICES = [
   { id: "netflix", name: "Netflix", packages: ["nfx", "nfk"] },
   { id: "svt", name: "SVT Play", packages: ["svt"] },
+  // Bara det som ingår i Prime-abonnemanget. Hyr/köp ("amz") och
+  // tilläggskanaler (t.ex. Max via Prime) är egna paket och kommer inte med.
+  { id: "prime", name: "Prime Video", packages: ["prv"] },
 ];
 const OFFER_TYPES = new Set(["FLATRATE", "FREE", "ADS"]);
 
@@ -136,6 +139,8 @@ async function loadAvailability() {
     for (const pkg of s.packages) {
       const base = { packages: [pkg], objectTypes: ["MOVIE"] };
       const total = await countTitles(base);
+      // Om JustWatch inte känner igen paketnamnet ignoreras filtret och man får hela katalogen.
+      if (total > 20000) throw new Error(`${pkg}: orimligt många titlar (${total}), paketfiltret verkar inte fungera`);
       const slices = await yearSlices(base);
       let fetched = 0;
       for (const slice of slices) {
