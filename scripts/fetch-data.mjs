@@ -39,12 +39,17 @@ if (!KEY) {
 }
 const useBearer = KEY.startsWith("eyJ");
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Nya försök med växande väntetid: 2, 4, 8, 16, 32, 60, 60 s (eller det servern ber om).
 async function withRetry(label, fn, attempt = 1) {
   try {
     return await fn();
   } catch (e) {
-    if (attempt >= 5 || e.fatal) throw e;
-    await new Promise((r) => setTimeout(r, (e.retryAfter || attempt) * 1000));
+    if (attempt >= 8 || e.fatal) throw e;
+    const wait = e.retryAfter || Math.min(60, 2 ** attempt);
+    console.warn(`  ${label}: ${e.message.slice(0, 60)} – försöker igen om ${wait} s`);
+    await sleep(wait * 1000);
     return withRetry(label, fn, attempt + 1);
   }
 }
@@ -69,7 +74,10 @@ async function tmdb(path, params = {}) {
   });
 }
 
+// JustWatch begränsar antalet anrop, så vi väntar lite mellan varje.
+const JW_DELAY_MS = 400;
 async function justwatch(query, variables) {
+  await sleep(JW_DELAY_MS);
   return withRetry("JustWatch", async () => {
     const res = await fetch("https://apis.justwatch.com/graphql", {
       method: "POST",
