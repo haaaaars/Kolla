@@ -1,12 +1,9 @@
-const q = `query($c: Country!, $f: TitleFilter){ popularTitles(country:$c, filter:$f, first: 3){ totalCount edges { node { content(country:$c, language:"sv"){ title } offers(country:$c, platform:WEB){ monetizationType standardWebURL package { shortName clearName } } } } } }`;
-const run = async (label, f) => {
-  const r = await fetch("https://apis.justwatch.com/graphql", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ query: q, variables: { c: "SE", f } }) });
-  const t = await r.text(); console.log(label, r.status, t.slice(0, 600).replace(/\s+/g, " "));
+const mk = (first) => `query($c: Country!, $f: TitleFilter){ popularTitles(country:$c, filter:$f, first: ${first}){ totalCount pageInfo { hasNextPage } edges { node { content(country:$c, language:"sv"){ title externalIds { tmdbId } } offers(country:$c, platform:WEB, filter: { packages: ["prv","nfx"], monetizationTypes: [FLATRATE, FREE, ADS] }){ monetizationType standardWebURL package { shortName } } } } } }`;
+for (const first of [100, 250, 500, 1000, 2000]) {
+  const t0 = Date.now();
+  const r = await fetch("https://apis.justwatch.com/graphql", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ query: mk(first), variables: { c: "SE", f: { packages: ["prv"], objectTypes: ["MOVIE"] } } }) });
+  const t = await r.text(); let info = t.slice(0, 300);
+  try { const j = JSON.parse(t); if (j.data) { const e = j.data.popularTitles.edges; info = `edges=${e.length} next=${j.data.popularTitles.pageInfo.hasNextPage} offersEx=${JSON.stringify(e[0]?.node.offers)} bytes=${t.length}`; } else info = JSON.stringify(j.errors).slice(0, 300); } catch {}
+  console.log(`first=${first}`, r.status, `${Date.now() - t0}ms`, info);
   await new Promise(r => setTimeout(r, 1500));
-};
-await run("svt", { packages: ["svt"], objectTypes: ["MOVIE"] });
-await run("prv", { packages: ["prv"], objectTypes: ["MOVIE"] });
-await run("prv år", { packages: ["prv"], objectTypes: ["MOVIE"], releaseYear: { min: 2000, max: 2010 } });
-await run("amz", { packages: ["amz"], objectTypes: ["MOVIE"] });
-await run("prv igen", { packages: ["prv"], objectTypes: ["MOVIE"] });
-await run("nfx", { packages: ["nfx"], objectTypes: ["MOVIE"] });
+}
